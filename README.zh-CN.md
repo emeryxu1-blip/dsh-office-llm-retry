@@ -2,23 +2,25 @@
 
 [English README](README.md)
 
-为 [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness) 提供公司网关模型发现和有限次数重试，已验证官方 **DSH Desktop 0.2.2-rc.3** 运行时。0.3.0 改为使用 DSH 原生 provider retry policy 和 session projections，无 Matrix Skin 依赖、样式、浏览器脚本、全局启动包装或个人绝对路径。
+为 [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness) 提供公司网关模型发现和有限次数重试。0.3.1 移除了只允许 0.2.x 的版本上限，解决了升级 DSH 后插件无法加载的问题。插件使用 DSH 原生重试机制，可独立于 Matrix Skin 运行。
 
 插件只管理 `llm-pi-ai.providers.myhexin-office`。DeepSeek 官方 API 保留出厂模型列表、Effort 选项与重试行为；其他 provider、默认模型选择和已有对话不变。公司插件和 Matrix Skin 可以独立安装、同时使用。
 
 ## 安装与升级
 
-需要 DSH 0.2.2-rc.3 或兼容的 0.2.x 新版（CLI 环境需要 Node.js 24.9+）、标准 `llm-pi-ai` 适配器与内置 `llm-retry`。
+需要 DSH 0.2.2-rc.3 或更高版本、标准 `llm-pi-ai` 适配器与内置 `llm-retry`。CLI 环境需要 Node.js 24.9 或更高版本。已在 DSH 0.2.2-rc.3 和 0.4.0-rc.2 上完成离线集成测试。后续版本仍需提供兼容的设置和模型服务接口。
 
 Desktop 首次安装后先打开一次，在应用菜单 **Manage dsh Command…** 中安装 Desktop 自带命令，再完全退出应用后执行插件命令。npm 安装的 CLI 不能管理保留的 Desktop profile。
 
+如果升级 DSH 后 0.3.0 仍显示已安装却无法运行，请用下方对应的安装命令替换旧版本。原有的配置覆盖继续使用相同条目 ID，无需添加版本豁免。
+
 ```bash
 # 使用 Desktop 自带 dsh，且 Desktop 已完全退出：
-dsh plugin --profile desktop add github:emeryxu1-blip/dsh-office-llm-retry#v0.3.0
+dsh plugin --profile desktop add github:emeryxu1-blip/dsh-office-llm-retry#v0.3.1
 # 完成后从“应用程序”重新打开 DeepSeek Harness。
 
 # 独立 Web/CLI 环境：
-dsh plugin --profile web add github:emeryxu1-blip/dsh-office-llm-retry#v0.3.0
+dsh plugin --profile web add github:emeryxu1-blip/dsh-office-llm-retry#v0.3.1
 ```
 
 也可以在 Desktop 的 Plugins 页面安装这个 GitHub 包。Desktop 和 Web 分别管理可执行依赖、启用清单与 profile patch；在 Web 安装不会自动启用 Desktop 插件。
@@ -44,7 +46,9 @@ dsh plugin --profile web add github:emeryxu1-blip/dsh-office-llm-retry#v0.3.0
       refreshIntervalMs: 900000
 ```
 
-实时设置以 profile 条目 ID `dsh-llm-retry-capped` 为 namespace。0.3.0 使用 Loader 的 volatile 配置与带版本号的 settings descriptor，替代新版已移除的 `settings.register/get` API。迁移旧 profile 时，把 `dsh-office-llm-retry` 设置段移入该 profile 的 `cordis.patch.yml` 中 `dsh-llm-retry-capped` 条目的 `config`。发现功能默认关闭；没有公司路由时，仅安装插件不会添加公司 provider，需要显式启用发现并存在公司凭据。对于已经识别的公司路由，插件仍会配置专属重试策略。
+同步需要带版本号的设置和共享的 `llm-pi-ai.providers` 字典。如果独立的 provider 条目已接管公司路由，插件会跳过模型发现和配置写入。发现完成后也会再次检查路由归属。缺少凭据解析接口时，插件会跳过发现，已识别的公司路由仍可获得重试策略。
+
+实时设置以 profile 条目 ID `dsh-llm-retry-capped` 为 namespace。插件使用 Loader 的 volatile 配置与带版本号的 settings descriptor，替代新版已移除的 `settings.register/get` API。迁移旧 profile 时，把 `dsh-office-llm-retry` 设置段移入该 profile 的 `cordis.patch.yml` 中 `dsh-llm-retry-capped` 条目的 `config`。发现功能默认关闭；没有公司路由时，仅安装插件不会添加公司 provider，需要显式启用发现并存在公司凭据。对于已经识别的公司路由，插件仍会配置专属重试策略。
 
 启用后使用公司门户的新地址：
 

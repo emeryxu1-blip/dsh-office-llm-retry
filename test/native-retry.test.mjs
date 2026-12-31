@@ -12,6 +12,7 @@ async function nativeHarness() {
   const retry = await import(pathToFileURL(join(runtime, "@deepseek-ai/dsh-llm-retry/lib/index.js")));
   const llm = await import(pathToFileURL(join(runtime, "@deepseek-ai/dsh-llm/lib/index.js")));
   let listener;
+  let eventName;
   let cleanup;
   let projection;
   let state;
@@ -21,19 +22,42 @@ async function nativeHarness() {
     get events() { throw new Error("legacy session.events access"); },
     append(type, data) { events.push({ type, data }); state = projection.apply(state, { type, data }); },
   };
+  // Newer Cordis runs recovery as a task bound to the plugin lifetime.
+  const lifetime = new AbortController();
+  const fiber = {
+    uid: 1, signal: lifetime.signal,
+    get isLive() { return !lifetime.signal.aborted; },
+    get isDisposed() { return lifetime.signal.aborted; },
+    task: (run) => run(),
+  };
   await retry.apply({
-    fiber: { uid: 1 },
+    fiber,
     sessionProjections: {
       register(value) {
         projection = value; state = value.init();
         return Promise.resolve({ stateOf: () => state });
       },
     },
-    on(type, fn) { assert.equal(type, "agent/request-error"); listener = fn; return () => {}; },
+    on(type, fn) {
+      assert.ok(["agent/request-error", "agent/request-finish"].includes(type), type);
+      eventName = type;
+      listener = fn;
+      return () => {};
+    },
     effect(factory) { cleanup = factory(); },
     logger: { warn() {} },
   }, {}, { random: () => 0.5 });
-  return { events, session, resolve: llm.resolveRetryPolicy, invoke: (payload, next = async () => undefined) => listener({ agent: { session }, turn: 1, step: 0, signal: new AbortController().signal, failure: { code: "TRANSPORT", message: "test" }, ...payload }, next), dispose: cleanup };
+  function invoke({ provider, failure = { code: "TRANSPORT", message: "test" }, ...rest }, next = async () => undefined) {
+    const request = { agent: { session }, turn: 1, step: 0, signal: new AbortController().signal, ...rest };
+    // DSH moved retry handling to the common request-finish hook.
+    return listener(eventName === "agent/request-finish"
+      ? { ...request, config: { provider }, reason: { kind: "error", failure } }
+      : { ...request, provider, failure }, next);
+  }
+  return {
+    events, session, resolve: llm.resolveRetryPolicy, invoke,
+    async dispose() { lifetime.abort(); await cleanup?.(); },
+  };
 }
 
 test("DSH native projection executor caps company retry at 200 while official retains factory five", integration, async () => {

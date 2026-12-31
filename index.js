@@ -72,7 +72,23 @@ export function officeRetryPolicy(config) {
 }
 
 const same = (left, right) => JSON.stringify(left) === JSON.stringify(right);
-const providerDescriptor = (ctx) => ctx.settings.describe().find((entry) => entry.ns === PROVIDER_NAMESPACE);
+function providerDescriptor(ctx) {
+  const descriptors = ctx.settings.describe();
+  return Array.isArray(descriptors) ? descriptors.find((entry) => entry.ns === PROVIDER_NAMESPACE) : null;
+}
+
+// A newer pi-ai can also register a provider in a standalone Loader row.
+// Never create a competing route in the shared dictionary, even during refresh.
+function canManageProvider(ctx, descriptor, provider) {
+  const providers = descriptor?.value?.providers;
+  if (!providers || typeof providers !== "object" || Array.isArray(providers)
+    || !Number.isSafeInteger(descriptor.revision) || typeof ctx.settings.mutate !== "function") return false;
+  if (typeof ctx.llm?.listConfigurableProviders !== "function") return true;
+  const entries = ctx.llm.listConfigurableProviders();
+  if (!Array.isArray(entries)) return false;
+  const owner = entries.find((entry) => entry.provider === provider);
+  return !owner || (owner.settingsNs === PROVIDER_NAMESPACE && same(owner.settingsPath, ["providers", provider]));
+}
 
 /** Read Loader-owned volatile fields; direct programmatic callers may pass plain values. */
 export function configValues(config = {}) {
@@ -85,6 +101,7 @@ const identity = (provider) => provider ? [provider.api, provider.baseURL?.repla
 export function isOfficeProvider(provider) {
   return provider?.api === "openai-completions"
     && provider.apiKeyEnv === API_KEY_REFERENCE
+    && typeof provider.baseURL === "string"
     && OFFICE_ENDPOINTS.has(provider.baseURL?.replace(/\/+$/, ""));
 }
 
@@ -97,18 +114,19 @@ export function createOfficeController(ctx, getConfig, internals = {}) {
 
   async function synchronize(discoverModels) {
     const config = validateConfig(getConfig());
-    const section = providerDescriptor(ctx)?.value;
-    if (!section || stopped) return;
-    const existing = section.providers?.[config.provider];
+    const current = providerDescriptor(ctx);
+    if (stopped || !canManageProvider(ctx, current, config.provider)) return;
+    const existing = current.value.providers[config.provider];
     if (existing && !isOfficeProvider(existing)) return;
     let discovered;
     let credential;
-    const credentials = ctx.get?.("credentials");
+    let credentials;
     if (discoverModels && config.gateway.enabled) {
+      credentials = ctx.get?.("credentials");
       const ref = existing?.apiKeyEnv ?? API_KEY_REFERENCE;
-      const apiKey = (await credentials?.resolve(ref))?.value;
+      const apiKey = typeof credentials?.resolve === "function" ? (await credentials.resolve(ref))?.value : undefined;
       credential = apiKey;
-      if (apiKey && !stopped) {
+      if (typeof apiKey === "string" && apiKey.trim() && !stopped) {
         const controller = new AbortController();
         activeDiscovery = controller;
         ctx.logger.info?.("Office gateway: loading the model catalog.");
@@ -141,6 +159,7 @@ export function createOfficeController(ctx, getConfig, internals = {}) {
     // Do not install a late catalog after disposal or a settings change.
     if (stopped || !same(config, validateConfig(getConfig()))) return;
     const descriptor = providerDescriptor(ctx);
+    if (!canManageProvider(ctx, descriptor, config.provider)) return;
     const latest = descriptor?.value?.providers?.[config.provider];
     if (!latest && !discovered) return;
     // A removed or repurposed route, or a rotated key, invalidates old discovery.
@@ -190,6 +209,10 @@ export function createOfficeController(ctx, getConfig, internals = {}) {
 export function apply(ctx, rawConfig = {}, internals = {}) {
   const getConfig = () => validateConfig(configValues(rawConfig));
   const entry = getConfig();
+  if (typeof ctx.settings?.describe !== "function" || typeof ctx.settings.mutate !== "function") {
+    ctx.logger.warn("Office provider synchronization requires DSH settings.describe and settings.mutate.");
+    return;
+  }
   let previousConfig = entry;
   const controller = createOfficeController(ctx, getConfig, internals);
   let timer;

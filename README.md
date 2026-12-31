@@ -2,23 +2,25 @@
 
 [中文说明](README.zh-CN.md)
 
-Company gateway discovery and finite retries for [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness), tested with the official **DSH Desktop 0.2.2-rc.3** runtime. Version 0.3.0 uses DSH's native provider retry policy and session projections. It has no Matrix Skin dependency, stylesheet, browser script, global launcher, or machine-specific path.
+Company gateway discovery and finite retries for [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness). Version 0.3.1 removes the 0.2.x ceiling that prevented the plugin from loading after a DSH upgrade. The plugin uses DSH's own retry executor and runs independently of Matrix Skin.
 
-The plugin owns only `llm-pi-ai.providers.myhexin-office`. DeepSeek's official provider keeps its factory model list, Effort choices, and retry behavior. Other providers, the chosen default model, and existing conversations are unchanged.
+The plugin manages only `llm-pi-ai.providers.myhexin-office`. DeepSeek's official provider keeps its factory model list, Effort choices, and retry behavior. Other providers, the chosen default model, and existing conversations are unchanged.
 
 ## Install
 
-Requires DSH 0.2.2-rc.3 or a compatible newer 0.2.x runtime (Node.js 24.9 or newer for CLI use), the standard `llm-pi-ai` adapter, and the built-in `llm-retry` plugin.
+Requires DSH 0.2.2-rc.3 or newer, Node.js 24.9 or newer for CLI use, the standard `llm-pi-ai` adapter and built-in `llm-retry`. Offline integration tests cover DSH 0.2.2-rc.3 and 0.4.0-rc.2. Future versions need the same provider and settings APIs.
 
 For Desktop, open the official app once and use **Manage dsh Command…** in its application menu to install that Desktop installation’s command. Then fully quit the app before running the plugin command. The npm CLI cannot manage the reserved Desktop profile.
 
+If an upgrade left version 0.3.0 installed but inactive, run the matching add command below to replace the pinned version. Existing profile overrides keep the same entry ID. No compatibility exemption is needed.
+
 ```bash
 # With the Desktop-supplied dsh command, while Desktop is fully quit:
-dsh plugin --profile desktop add github:emeryxu1-blip/dsh-office-llm-retry#v0.3.0
+dsh plugin --profile desktop add github:emeryxu1-blip/dsh-office-llm-retry#v0.3.1
 # Reopen DeepSeek Harness from Applications.
 
 # For a separate Web/CLI installation:
-dsh plugin --profile web add github:emeryxu1-blip/dsh-office-llm-retry#v0.3.0
+dsh plugin --profile web add github:emeryxu1-blip/dsh-office-llm-retry#v0.3.1
 ```
 
 The Desktop Plugins page can also install this GitHub package. Desktop and Web have separate executable dependencies, activation manifests, and profile patches; installing in Web does not enable the plugin in Desktop.
@@ -44,7 +46,7 @@ Store the company key through DSH's credential service under `MYHEXIN_OFFICE_API
       refreshIntervalMs: 900000
 ```
 
-Live settings appear under the profile entry ID `dsh-llm-retry-capped`. Version 0.3.0 reads Loader-owned volatile configuration and revisioned settings descriptors instead of the removed `settings.register/get` API. When migrating an older profile, move any `dsh-office-llm-retry` settings section into the `dsh-llm-retry-capped` entry’s `config` in that profile’s `cordis.patch.yml`. Without a company route, discovery opt-in, and an available company credential, installing this plugin does not create a company provider. Discovery defaults to disabled. An existing recognized company route still receives the scoped retry policy.
+Live settings appear under the profile entry ID `dsh-llm-retry-capped`. The plugin reads Loader-owned volatile configuration and revisioned settings descriptors instead of the removed `settings.register/get` API. When migrating an older profile, move any `dsh-office-llm-retry` settings section into the `dsh-llm-retry-capped` entry’s `config` in that profile’s `cordis.patch.yml`. Without a company route, discovery opt-in, and an available company credential, installing this plugin does not create a company provider. Discovery defaults to disabled. An existing recognized company route still receives the scoped retry policy.
 
 When enabled, the plugin reads the Office portal's current gateway:
 
@@ -52,6 +54,8 @@ When enabled, the plugin reads the Office portal's current gateway:
 - Inference: `https://aigw-office.myhexin.com/ai-gateway/v1/chat/completions`
 
 It automatically migrates the recognized old `https://aimemodeldev.myhexin.com/litellm/v1` route. An existing route is managed only when its ID, endpoint, `openai-completions` protocol, and `MYHEXIN_OFFICE_API_KEY` reference match. A user who repurposes that route for another endpoint or credential is left alone. Endpoint, reference, or key changes invalidate an in-flight discovery.
+
+Synchronization requires revisioned settings and the shared `llm-pi-ai.providers` dictionary. If a standalone provider row owns the Office route, the plugin skips discovery and writes for that route. It checks ownership again after discovery. A missing credential resolver skips discovery while a recognized existing route can still receive its retry policy.
 
 ## Models and Effort
 

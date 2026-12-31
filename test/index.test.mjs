@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import manifest from "../package.json" with { type: "json" };
 import { apply, Config, configValues, createOfficeController, officeRetryPolicy, validateConfig } from "../index.js";
 
 const clone = (value) => structuredClone(value);
@@ -39,6 +40,11 @@ function harness({ route = company, key, getResult = async () => clone(discovere
   const internals = { discover: async (options) => { calls.push(options); return getResult(); } };
   return { ctx, sections, writes, warnings, calls, events, credential, internals, dispose: async () => { for (const effect of effects) await effect(); } };
 }
+
+test("upgrades keep the bundle entry and do not cap DSH at a particular release line", () => {
+  assert.equal(manifest.engines.dsh, ">=0.2.2-rc.3");
+  assert.equal(manifest.dsh.bundle.patch, "./cordis.patch.yml");
+});
 
 test("schema uses company scope and safe opt-in discovery defaults", () => {
   const config = validateConfig(configValues(Config({})));
@@ -147,8 +153,62 @@ test("plugin uses DSH settings and leaves request-error recovery entirely native
   apply(h.ctx, {}, h.internals);
   await new Promise((resolve) => setImmediate(resolve));
   assert.equal(h.events.has("agent/request-error"), false);
+  assert.equal(h.events.has("agent/request-finish"), false);
   assert.equal(h.writes.length, 1);
   await h.dispose();
+});
+
+test("an unsupported settings service cannot start discovery or background work", async () => {
+  for (const method of ["mutate", "describe"]) {
+    const h = harness({ key: "test-only-secret" });
+    delete h.ctx.settings[method];
+    apply(h.ctx, { gateway: { enabled: true } }, h.internals);
+    assert.equal(h.warnings.length, 1);
+    assert.equal(h.calls.length, 0);
+    assert.equal(h.events.size, 0);
+    assert.equal(h.writes.length, 0);
+  }
+});
+
+test("an unknown settings shape is never probed or overwritten", async () => {
+  for (const descriptor of [{ value: { providers: {} } }, { revision: 0, value: { routes: {} } }]) {
+    const h = harness({ key: "test-only-secret" });
+    h.ctx.settings.describe = () => [{ ns: "llm-pi-ai", ...descriptor }];
+    const controller = createOfficeController(h.ctx, () => ({ gateway: { enabled: true } }), h.internals);
+    await controller.refresh();
+    assert.deepEqual(h.calls, []);
+    assert.deepEqual(h.writes, []);
+    await controller.dispose();
+  }
+});
+
+test("a standalone pi-ai provider row owns its route even during discovery", async () => {
+  const row = { provider: "myhexin-office", settingsNs: "separate-row", settingsPath: [] };
+  const dict = { ...row, settingsNs: "llm-pi-ai", settingsPath: ["providers", row.provider] };
+  let owner = row;
+  const h = harness({ key: "test-only-secret", getResult: async () => {
+    owner = row;
+    return clone(discovered);
+  } });
+  h.ctx.llm = { listConfigurableProviders: () => [owner] };
+  const controller = createOfficeController(h.ctx, () => ({ gateway: { enabled: true } }), h.internals);
+  await controller.refresh();
+  assert.equal(h.calls.length, 0);
+  owner = dict;
+  await controller.refresh();
+  assert.equal(h.calls.length, 1);
+  assert.deepEqual(h.writes, []);
+  await controller.dispose();
+});
+
+test("a missing credential resolver skips discovery and keeps the native retry policy", async () => {
+  const h = harness();
+  h.ctx.get = () => ({});
+  const controller = createOfficeController(h.ctx, () => ({ gateway: { enabled: true } }), h.internals);
+  await controller.refresh();
+  assert.equal(h.calls.length, 0);
+  assert.deepEqual(h.writes[0].ops.map(({ path }) => path), [["providers", "myhexin-office", "retryPolicy"]]);
+  await controller.dispose();
 });
 
 test("a repurposed company-named route is never changed or probed", async () => {
